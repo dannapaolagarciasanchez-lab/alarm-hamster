@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <!-- Optimizaciones para iPhone -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Alarma Hámster - Danna</title>
+    
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        :root {
+            --bg: #C9EEFB; 
+            --strong-blue: #004B75; 
+            --text-main: #000000;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            /* Evita el resaltado azul al tocar en iOS */
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+            background-color: var(--bg);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            /* Respeta el notch del iPhone */
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        }
+
+        .dashboard-container {
+            display: flex;
+            flex-direction: column; /* Móvil por defecto */
+            gap: 20px;
+            width: 100%;
+            max-width: 400px;
+            padding: 20px;
+        }
+
+        @media (min-width: 768px) {
+            .dashboard-container {
+                flex-direction: row;
+                max-width: 900px;
+            }
+        }
+
+        .panel {
+            flex: 1;
+            padding: 30px 20px;
+            border: 3px solid var(--text-main);
+            border-radius: 40px;
+            background-color: rgba(255, 255, 255, 0.4);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+
+        .label {
+            font-size: 0.85rem;
+            font-weight: 800;
+            color: var(--strong-blue);
+            text-transform: uppercase;
+            letter-spacing: 4px;
+            margin-bottom: 5px;
+            text-align: center;
+        }
+
+        /* --- ESTILOS DEL CARRUSEL DE HORA --- */
+        .picker-wrapper {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            background-color: rgba(255, 255, 255, 0.6);
+            padding: 15px 25px;
+            border-radius: 30px;
+            position: relative;
+            height: 150px; 
+            overflow: hidden;
+            width: 100%;
+        }
+
+        .picker-wrapper::after {
+            content: "";
+            position: absolute;
+            top: 50%; left: 10%; right: 10%;
+            height: 50px;
+            transform: translateY(-50%);
+            background: rgba(0, 75, 117, 0.1);
+            border-radius: 12px;
+            pointer-events: none; 
+        }
+
+        .picker-column {
+            height: 150px; 
+            overflow-y: scroll;
+            scroll-snap-type: y mandatory;
+            scrollbar-width: none; 
+            width: 70px;
+            -webkit-overflow-scrolling: touch; /* Fluidez en iOS */
+        }
+        
+        .picker-column::-webkit-scrollbar { display: none; }
+
+        .picker-item {
+            height: 50px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.2rem;
+            font-weight: 700;
+            scroll-snap-align: center; 
+            scroll-snap-stop: always; 
+            color: var(--text-main);
+        }
+
+        .picker-spacer { height: 50px; }
+
+        .colon {
+            font-size: 2.5rem;
+            font-weight: 800;
+            color: var(--strong-blue);
+            margin-bottom: 5px;
+        }
+
+        /* --- ESTILOS SELECTOR DE SONIDO --- */
+        .sound-options {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            width: 100%;
+        }
+
+        .sound-btn {
+            padding: 16px 20px;
+            font-size: 1.1rem;
+            font-weight: 700;
+            border-radius: 25px;
+            cursor: pointer;
+            border: 2px solid rgba(0, 75, 117, 0.2);
+            background-color: transparent;
+            color: var(--text-main);
+            transition: all 0.2s ease;
+            text-align: center;
+            width: 100%;
+        }
+
+        .sound-btn.selected {
+            border-color: var(--strong-blue);
+            background-color: rgba(0, 75, 117, 0.15);
+            color: var(--strong-blue);
+            transform: scale(1.02);
+        }
+
+        /* --- BOTÓN PRINCIPAL --- */
+        .btn {
+            padding: 18px 30px;
+            font-size: 1.1rem;
+            font-weight: 800;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-transform: uppercase;
+            border: none;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+        .btn-active {
+            background-color: #688dd3;
+            color: white;
+            box-shadow: 0 4px 15px rgba(39, 58, 134, 0.4);
+        }
+
+        .btn-inactive {
+            background-color: var(--strong-blue);
+            color: white;
+            box-shadow: 0 4px 15px rgba(0, 75, 117, 0.3);
+        }
+        
+        .btn:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="dashboard-container">
+        <div class="panel">
+            <div class="label">Configurar Hora</div>
+            <div class="picker-wrapper">
+                <div class="picker-column" id="col-hours"></div>
+                <div class="colon">:</div>
+                <div class="picker-column" id="col-minutes"></div>
+            </div>
+            <button id="btn-set-alarm" class="btn btn-inactive">Guardar Alarma</button>
+        </div>
+
+        <div class="panel">
+            <div class="label">Elegir Sonido</div>
+            <div class="sound-options">
+                <button class="sound-btn selected" data-sonido="1">BEEP</button>
+                <button class="sound-btn" data-sonido="2">ALARMA</button>
+                <button class="sound-btn" data-sonido="3">SIRENA</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- CONEXIÓN MQTT ---
+        const broker = "wss://broker.hivemq.com:8884/mqtt";
+        const client = mqtt.connect(broker);
+        const topicAlarm = "danna/alarma"; 
+
+        client.on("connect", () => {
+            console.log("Conectado al broker MQTT");
+        });
+
+        // --- INICIALIZACIÓN DEL CARRUSEL ---
+        function initPicker(id, max) {
+            const col = document.getElementById(id);
+            col.innerHTML = '<div class="picker-spacer"></div>'; 
+            for(let i = 0; i <= max; i++) {
+                let val = i < 10 ? '0' + i : i;
+                col.innerHTML += `<div class="picker-item">${val}</div>`;
+            }
+            col.innerHTML += '<div class="picker-spacer"></div>'; 
+        }
+
+        initPicker('col-hours', 23);  
+        initPicker('col-minutes', 59);
+
+        // --- LÓGICA DE SELECCIÓN DE SONIDO ---
+        let sonidoSeleccionado = "1";
+        const soundButtons = document.querySelectorAll('.sound-btn');
+
+        soundButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                soundButtons.forEach(b => b.classList.remove('selected'));
+                btn.classList.add('selected');
+                sonidoSeleccionado = btn.getAttribute('data-sonido');
+            });
+        });
+
+        // --- LÓGICA DEL BOTÓN GUARDAR ---
+        const btnSetAlarm = document.getElementById("btn-set-alarm");
+
+        btnSetAlarm.addEventListener("click", () => {
+            const hCol = document.getElementById('col-hours');
+            const mCol = document.getElementById('col-minutes');
+            
+            // Calculamos el índice basado en la altura del elemento (50px en móvil)
+            const hIndex = Math.round(hCol.scrollTop / 50);
+            const mIndex = Math.round(mCol.scrollTop / 50);
+            
+            const hours = hIndex < 10 ? '0' + hIndex : hIndex;
+            const minutes = mIndex < 10 ? '0' + mIndex : mIndex;
+            
+            const alarmPayload = `${hours}:${minutes}-${sonidoSeleccionado}`;
+            
+            client.publish(topicAlarm, alarmPayload);
+            console.log("Alarma publicada:", alarmPayload);
+            
+            btnSetAlarm.classList.replace("btn-inactive", "btn-active");
+            btnSetAlarm.innerText = "¡Enviado!";
+            
+            setTimeout(() => {
+                btnSetAlarm.classList.replace("btn-active", "btn-inactive");
+                btnSetAlarm.innerText = "Guardar Alarma";
+            }, 2000);
+        });
+    </script>
+</body>
+</html>
